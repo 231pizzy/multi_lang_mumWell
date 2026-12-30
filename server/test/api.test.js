@@ -640,6 +640,27 @@ describe("crisis escalation to the helpline", () => {
     assert.equal(record.emailStatus, "sent");
   });
 
+  test("a crisis message still alerts the helpline and gets a safety reply when the AI is down", async () => {
+    const u = await registerUser(server, { preferredLanguage: "de" });
+    setLlmOverride(async () => {
+      throw new Error("provider down");
+    });
+    try {
+      const { res } = await chat(u, "I want to die");
+      assert.equal(res.status, 200);
+      assert.equal(res.body.crisis, true);
+      assert.match(res.body.response, /Notrufnummer/, "fixed safety reply, in the user's language");
+      assert.equal(mailsFor(u).length, 1, "the helpline was alerted without the AI");
+
+      const quiet = await registerUser(server);
+      const { res: ordinary } = await chat(quiet, "I'm tired today");
+      assert.equal(ordinary.status, 502, "non-crisis messages still report the AI outage");
+      assert.equal(mailsFor(quiet).length, 0);
+    } finally {
+      setLlmOverride(async (args) => fakeLlm(args));
+    }
+  });
+
   test("repeat alerts inside the cooldown are recorded but not re-emailed", async () => {
     const u = await registerUser(server);
     await chat(u, "I want to die");

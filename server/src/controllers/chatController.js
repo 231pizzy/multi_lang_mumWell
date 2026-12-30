@@ -6,7 +6,8 @@ import { notFound } from "../utils/httpError.js";
 import { requireString } from "../utils/validate.js";
 import { logger } from "../utils/logger.js";
 import { describeSignals, raiseCrisisAlert, recordSharedContact } from "../services/crisisAlert.js";
-import { requestLanguage } from "../i18n/index.js";
+import { requestLanguage, t } from "../i18n/index.js";
+import { CRISIS_RISK_THRESHOLD, crisisMatches } from "../services/safety.js";
 
 const MAX_MESSAGE_LENGTH = 4000;
 
@@ -72,18 +73,43 @@ export async function sendMessage(req, res) {
     addressShared: Boolean(memory.crisis?.addressShared),
   };
 
-  const { reply, analysis, crisis, crisisSignals } = await generateTherapistReply({
-    message,
-    history: session.messages,
-    memory: {
-      conversationThemes: memory.sessionContext?.conversationThemes ?? [],
-      recentEmotionalStates: memory.userProfile?.emotionalState ?? [],
-    },
-    userName: req.user.name,
-    language: requestLanguage(req),
-    crisisState,
-    phoneOnFile: Boolean(req.user.phone),
-  });
+  const language = requestLanguage(req);
+  let result;
+  try {
+    result = await generateTherapistReply({
+      message,
+      history: session.messages,
+      memory: {
+        conversationThemes: memory.sessionContext?.conversationThemes ?? [],
+        recentEmotionalStates: memory.userProfile?.emotionalState ?? [],
+      },
+      userName: req.user.name,
+      language,
+      crisisState,
+      phoneOnFile: Boolean(req.user.phone),
+    });
+  } catch (err) {
+    // Escalation must not depend on the AI provider. If the model is down but the message
+    // contains crisis language, answer with a fixed, translated safety reply and still alert.
+    const phrases = crisisMatches(message);
+    if (!phrases.length) throw err;
+    logger.error("AI unavailable during a crisis message; using the fixed safety reply", { error: err.message });
+    result = {
+      reply: t(language, "chat.crisisFallback"),
+      analysis: {
+        emotionalState: "unknown",
+        themes: [],
+        riskLevel: CRISIS_RISK_THRESHOLD,
+        recommendedApproach: "crisis-fallback",
+        progressIndicators: [],
+        sharedAddress: null,
+        sharedPhone: null,
+      },
+      crisis: true,
+      crisisSignals: { modelRiskLevel: undefined, phrases },
+    };
+  }
+  const { reply, analysis, crisis, crisisSignals } = result;
 
   // Update session memory used for continuity in later replies.
   const themes = new Set([...(memory.sessionContext?.conversationThemes ?? []), ...analysis.themes]);
