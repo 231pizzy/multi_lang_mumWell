@@ -5,7 +5,11 @@ dist
 *.log
 logs
 .DS_Store
+dist.zip
+src.zip
 
 # Backup of the original Next.js app — contains old .env files with credentials.
 _legacy_nextjs/
 mumwell-*.zip
+client/dist.zip
+server/src.zip
